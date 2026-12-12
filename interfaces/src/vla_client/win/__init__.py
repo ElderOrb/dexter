@@ -87,6 +87,62 @@ class MSLLHOOKSTRUCT(ctypes.Structure):
 HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
+try:
+    user32.SetProcessDpiAwarenessContext.argtypes = (wintypes.HANDLE,)
+    user32.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
+except AttributeError:
+    pass
+user32.SetProcessDPIAware.argtypes = ()
+user32.SetProcessDPIAware.restype = wintypes.BOOL
+user32.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
+user32.GetCursorPos.restype = wintypes.BOOL
+user32.SetCursorPos.argtypes = (ctypes.c_int, ctypes.c_int)
+user32.SetCursorPos.restype = wintypes.BOOL
+user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+user32.SendInput.restype = wintypes.UINT
+user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+user32.IsWindowVisible.restype = wintypes.BOOL
+user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+user32.GetWindowLongW.restype = wintypes.LONG
+user32.GetWindowTextLengthW.argtypes = (wintypes.HWND,)
+user32.GetWindowTextLengthW.restype = ctypes.c_int
+user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+user32.GetWindowTextW.restype = ctypes.c_int
+user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+user32.GetWindowRect.restype = wintypes.BOOL
+user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.EnumWindows.argtypes = (WNDENUMPROC, wintypes.LPARAM)
+user32.EnumWindows.restype = wintypes.BOOL
+user32.SetWindowsHookExW.argtypes = (ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD)
+user32.SetWindowsHookExW.restype = wintypes.HHOOK
+user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
+user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+user32.GetMessageW.argtypes = (ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT)
+user32.TranslateMessage.argtypes = (ctypes.POINTER(wintypes.MSG),)
+user32.TranslateMessage.restype = wintypes.BOOL
+user32.DispatchMessageW.argtypes = (ctypes.POINTER(wintypes.MSG),)
+user32.DispatchMessageW.restype = ctypes.c_ssize_t
+user32.PostThreadMessageW.argtypes = (wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+user32.PostThreadMessageW.restype = wintypes.BOOL
+
+kernel32.GetCurrentThreadId.argtypes = ()
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.QueryFullProcessImageNameW.argtypes = (
+    wintypes.HANDLE,
+    wintypes.DWORD,
+    wintypes.LPWSTR,
+    ctypes.POINTER(wintypes.DWORD),
+)
+kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+kernel32.CloseHandle.restype = wintypes.BOOL
+
+dwmapi.DwmGetWindowAttribute.argtypes = (wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
+dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+
 
 def enable_dpi_awareness() -> None:
     try:
@@ -100,17 +156,30 @@ def enable_dpi_awareness() -> None:
         pass
 
 
+def refused_mouse_input(what: str) -> OSError:
+    """Name a refused mouse call even when Windows reports no error code.
+
+    SetCursorPos and SendInput can both fail with GetLastError() == 0 on a
+    desktop without a live input surface, where ctypes.WinError(0) would read
+    "The operation completed successfully" and hide the real problem.
+    """
+    code = ctypes.get_last_error()
+    if code:
+        return OSError(code, f"the desktop refused {what}")
+    return OSError(f"the desktop refused {what} and reported no error code")
+
+
 def send_mouse(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
     item = INPUT(type=INPUT_MOUSE)
     item.mi = MOUSEINPUT(dx, dy, data, flags, 0, 0)
     sent = user32.SendInput(1, ctypes.byref(item), ctypes.sizeof(INPUT))
     if sent != 1:
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise refused_mouse_input(f"SendInput (flags 0x{flags:04x})")
 
 
 def set_cursor(point: ScreenPoint) -> None:
     if not user32.SetCursorPos(int(point.x), int(point.y)):
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise refused_mouse_input(f"SetCursorPos ({int(point.x)}, {int(point.y)})")
 
 
 def cursor_position() -> ScreenPoint:
